@@ -54,6 +54,8 @@ export type RealtimeEventInput =
   | Envelope<"PARKING_SESSION_COMPLETED", ParkingSessionResponse>
   | Envelope<"RESERVATION_CREATED", ReservationResponse>
   | Envelope<"RESERVATION_CANCELLED", ReservationResponse>
+  /** A no-show reservation passed its arrival window (background sweep). */
+  | Envelope<"RESERVATION_EXPIRED", ReservationResponse>
   | Envelope<"ASSIGNMENT_CREATED", ZoneAssignmentResponse>
   | Envelope<"ASSIGNMENT_CANCELLED", ZoneAssignmentResponse>
   | Envelope<"VIOLATION_CREATED", ViolationResponse>
@@ -81,6 +83,7 @@ const EVENT_TYPES: readonly RealtimeEventType[] = [
   "PARKING_SESSION_COMPLETED",
   "RESERVATION_CREATED",
   "RESERVATION_CANCELLED",
+  "RESERVATION_EXPIRED",
   "ASSIGNMENT_CREATED",
   "ASSIGNMENT_CANCELLED",
   "VIOLATION_CREATED",

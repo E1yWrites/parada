@@ -1,7 +1,11 @@
 import { StyleSheet } from "react-native";
-import { renderWithProviders, screen, waitFor } from "@/src/test/utils";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/src/test/utils";
 import SessionsScreen from "@/app/(tabs)/sessions";
+import { PopupProvider } from "@/src/providers/PopupProvider";
 import { api, ApiError, type SessionDto } from "@/lib/api/client";
+
+// The receipt sheet lives in PopupProvider; its realtime feed is not under test here.
+jest.mock("@/src/lib/realtime", () => ({ subscribeRealtimeEvents: () => () => undefined }));
 
 jest.mock("@/lib/api/client", () => {
   const actual = jest.requireActual("@/lib/api/client");
@@ -60,6 +64,22 @@ beforeEach(() => {
 });
 
 describe("sessions screen", () => {
+  it("opens a completed session's receipt (duration and fee) when its row is tapped", async () => {
+    (api.sessions as jest.Mock).mockResolvedValue([session({ feeAmount: 30 })]);
+    await renderWithProviders(
+      <PopupProvider>
+        <SessionsScreen />
+      </PopupProvider>,
+    );
+
+    fireEvent.press(await screen.findByTestId("session-s1"));
+
+    expect(await screen.findByTestId("popup-sheet-ended")).toBeOnTheScreen();
+    expect(screen.getByText("Session ended")).toBeOnTheScreen();
+    expect(screen.getByTestId("popup-ended-duration")).toHaveTextContent("51m");
+    expect(screen.getByTestId("popup-ended-fee")).toHaveTextContent(/30/);
+  });
+
   it("spaces history cards by the list gap alone (no separator doubling it)", async () => {
     await renderWithProviders(<SessionsScreen />);
     await waitFor(() => expect(screen.getByText("1 completed")).toBeOnTheScreen());

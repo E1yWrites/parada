@@ -1,4 +1,4 @@
-import { prisma, type Prisma, type ViolationStatus } from "@parada/database";
+import { prisma, Prisma, type ViolationStatus } from "@parada/database";
 import { WRONG_ZONE_WARNINGS_BEFORE_VIOLATION } from "@parada/config";
 import { ConflictError, ForbiddenError, NotFoundError } from "../http/errors";
 import { ConfigService, resolveViolationFine } from "./config";
@@ -58,9 +58,17 @@ export class ViolationService {
         throw new ConflictError(`Cannot transition a ${existing.status} violation to '${target}' directly.`);
       }
 
-      return tx.violation.update({
-        where: { id: violationId },
+      // Guarded on the status just checked: a concurrent appeal or dismissal
+      // that moved it first wins (READ COMMITTED would otherwise let both pass).
+      const moved = await tx.violation.updateMany({
+        where: { id: violationId, status: existing.status },
         data: { status: target },
+      });
+      if (moved.count !== 1) {
+        throw new ConflictError("This violation changed while you were updating it. Refresh and try again.");
+      }
+      return tx.violation.findUniqueOrThrow({
+        where: { id: violationId },
         include: {
           user: { select: { id: true, name: true, email: true } },
           vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
@@ -155,21 +163,37 @@ export class ViolationService {
       throw new ForbiddenError("This violation can no longer be appealed.");
     }
 
-    return prisma.$transaction(async (tx) => {
-      const appeal = await tx.violationAppeal.create({
-        data: { violationId: violation.id, userId, reason, status: "PENDING" },
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // Guarded: an admin dismissal landing between the check above and here
+        // must not be overwritten by APPEALED.
+        const opened = await tx.violation.updateMany({
+          where: { id: violation.id, status: "PENDING" },
+          data: { status: "APPEALED" },
+        });
+        if (opened.count !== 1) {
+          throw new ForbiddenError("This violation can no longer be appealed.");
+        }
+        const appeal = await tx.violationAppeal.create({
+          data: { violationId: violation.id, userId, reason, status: "PENDING" },
+        });
+        const notification = await tx.notification.create({
+          data: {
+            zoneId: violation.zoneId,
+            type: "VIOLATION_APPEAL_SUBMITTED",
+            message: `A driver appealed a ${violation.violationType} violation.`,
+            targetRole: "ADMIN",
+          },
+        });
+        return { appeal, notification };
       });
-      await tx.violation.update({ where: { id: violation.id }, data: { status: "APPEALED" } });
-      const notification = await tx.notification.create({
-        data: {
-          zoneId: violation.zoneId,
-          type: "VIOLATION_APPEAL_SUBMITTED",
-          message: `A driver appealed a ${violation.violationType} violation.`,
-          targetRole: "ADMIN",
-        },
-      });
-      return { appeal, notification };
-    });
+    } catch (err) {
+      // Two concurrent appeals: the unique violationId stops the second.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        throw new ConflictError("This violation has already been appealed.");
+      }
+      throw err;
+    }
   }
 
   /**
@@ -195,10 +219,18 @@ export class ViolationService {
       if (appeal.status !== "PENDING") {
         throw new ConflictError(`This appeal has already been ${appeal.status.toLowerCase()}.`);
       }
-
-      const updated = await tx.violationAppeal.update({
-        where: { id: appeal.id },
+      // The read above does not lock the row: two concurrent reviews would both
+      // see PENDING. Only the update guarded on PENDING decides the winner.
+      const decided = await tx.violationAppeal.updateMany({
+        where: { id: appeal.id, status: "PENDING" },
         data: { status, reviewedBy: reviewerId, reviewedAt: new Date() },
+      });
+      if (decided.count !== 1) {
+        throw new ConflictError("This appeal has already been decided.");
+      }
+
+      const updated = await tx.violationAppeal.findUniqueOrThrow({
+        where: { id: appeal.id },
         include: {
           user: { select: { id: true, name: true, email: true } },
           violation: {

@@ -27,13 +27,15 @@ export function reservationsRouter(reservations: ReservationService, realtimeHub
       }
 
       const startAt = typeof body["startAt"] === "string" ? body["startAt"] : undefined;
-      const endAt = typeof body["endAt"] === "string" ? body["endAt"] : undefined;
+      // The server owns the window length (startAt + arrival window).
+      if (body["endAt"] !== undefined) {
+        throw new BadRequestError("'endAt' is set by the server; send only 'startAt'.");
+      }
 
       const reservation = await reservations.create(userId, {
         zoneId,
         vehicleId,
         startAt,
-        endAt,
       });
       realtimeHub.publish(
         { type: "RESERVATION_CREATED", occurredAt: new Date().toISOString(), payload: reservation },

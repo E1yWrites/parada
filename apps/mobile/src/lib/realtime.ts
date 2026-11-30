@@ -19,9 +19,11 @@ const INVALIDATIONS: Record<RealtimeEventType, (readonly unknown[])[]> = {
   ZONE_OCCUPANCY_UPDATED: [queryKeys.zones],
   // A camera ENTRY flips the driver's reservation to ACTIVE in the same transaction.
   PARKING_SESSION_STARTED: [queryKeys.activeSession, queryKeys.sessions, queryKeys.reservations],
-  PARKING_SESSION_COMPLETED: [queryKeys.activeSession, queryKeys.sessions],
+  // An exit completes the reservation and assignment for that visit.
+  PARKING_SESSION_COMPLETED: [queryKeys.activeSession, queryKeys.sessions, queryKeys.reservations, queryKeys.assignments],
   RESERVATION_CREATED: [queryKeys.reservations],
   RESERVATION_CANCELLED: [queryKeys.reservations],
+  RESERVATION_EXPIRED: [queryKeys.reservations],
   ASSIGNMENT_CREATED: [queryKeys.assignments],
   ASSIGNMENT_CANCELLED: [queryKeys.assignments],
   VIOLATION_CREATED: [queryKeys.violations],

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { EmptyState, ErrorState, LoadingState, NotificationRow, Screen, Text } from "@/src/components";
 import { api, ApiError } from "@/lib/api/client";
 import { queryKeys } from "@/lib/query";
@@ -25,6 +26,7 @@ export default function NotificationsScreen() {
   const colors = useColors();
   const styles = useMemo(() => buildStyles(colors), [colors]);
   const queryClient = useQueryClient();
+  const router = useRouter();
   const notifications = useQuery({ queryKey: queryKeys.notifications, queryFn: api.notifications });
 
   const markRead = useMutation({
@@ -41,6 +43,12 @@ export default function NotificationsScreen() {
   const all = notifications.data?.notifications ?? [];
   const unreadCount = notifications.data?.unreadCount ?? 0;
   const { today, earlier } = groupByDay(all, now);
+
+  // A finished session's receipt lives in History (tap a session there).
+  const openNotification = (n: NotificationResponse) => {
+    if (!n.read) markRead.mutate(n.id);
+    if (n.type === "SESSION_COMPLETED") router.push("/sessions");
+  };
 
   return (
     <Screen
@@ -101,7 +109,7 @@ export default function NotificationsScreen() {
                   key={n.id}
                   notification={n}
                   now={now}
-                  onPress={() => (n.read ? undefined : markRead.mutate(n.id))}
+                  onPress={() => openNotification(n)}
                   testID={`notification-${n.id}`}
                 />
               ))}
@@ -117,7 +125,7 @@ export default function NotificationsScreen() {
                   key={n.id}
                   notification={n}
                   now={now}
-                  onPress={() => (n.read ? undefined : markRead.mutate(n.id))}
+                  onPress={() => openNotification(n)}
                   testID={`notification-${n.id}`}
                 />
               ))}

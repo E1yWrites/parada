@@ -10,6 +10,7 @@ import { BadRequestError, ConflictError, NotFoundError } from "../http/errors";
 import { validateCoordinatePair } from "../http/validate";
 import { availabilityOf } from "./availability";
 import type { ReservationService } from "./reservation";
+import { lockZonePlans, releasePlansForZone } from "./plan";
 
 /**
  * Zone / camera / physical-inventory CONFIGURATION domain operations.
@@ -153,9 +154,12 @@ export class ZoneConfigService {
 
     try {
       const updated = await prisma.$transaction(async (tx) => {
+        // Closing the zone must not interleave with a booking being created
+        // in it (see lockZonePlans).
+        if (data.status === "INACTIVE") await lockZonePlans(tx, zoneId);
         const current = await tx.parkingZone.findUnique({
           where: { id: zoneId },
-          select: { id: true, capacity: true, occupiedCount: true },
+          select: { id: true, capacity: true, occupiedCount: true, status: true },
         });
         if (!current) throw new NotFoundError(`Zone '${zoneId}' not found.`);
 
@@ -175,7 +179,9 @@ export class ZoneConfigService {
           const protecting = this.reservations
             ? await this.reservations.protectingCount(tx, zoneId)
             : 0;
-          if (capacityRequested <= current.occupiedCount + protecting) {
+          // Only a capacity CHANGE is checked: the admin form always resends the
+          // current value, and that must never block renaming a full zone.
+          if (capacityRequested !== current.capacity && capacityRequested <= current.occupiedCount + protecting) {
             throw new ConflictError(
               `You cannot reduce this zone below its occupied and reserved capacity. ` +
                 `(${current.occupiedCount} occupied, ${protecting} reserved, capacity ${current.capacity}).`,
@@ -185,14 +191,20 @@ export class ZoneConfigService {
           data.capacity = capacityRequested;
         }
 
-        return tx.parkingZone.update({
+        const released =
+          data.status === "INACTIVE" && current.status === "ACTIVE"
+            ? await releasePlansForZone(tx, current.id)
+            : { cancelled: [], revoked: [], notifications: [] };
+
+        const zone = await tx.parkingZone.update({
           where: { id: current.id },
           data,
           select: this.zoneSelect(),
         });
+        return { zone, released };
       });
 
-      return this.toSummary(updated);
+      return { zone: this.toSummary(updated.zone), released: updated.released };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
         throw await this.zoneConflict({ name, code }, zoneId);

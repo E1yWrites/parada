@@ -10,10 +10,13 @@ import type { ConfigService } from "../domain/config";
 import type { ReservationService } from "../domain/reservation";
 import type { ViolationService } from "../domain/violations";
 import { ZoneConfigService } from "../domain/zoneConfig";
+import { reservationResponse } from "../domain/reservation";
+import { assignmentResponse } from "../domain/assignment";
 import { rateLimit } from "../http/rateLimit";
 import type { RealtimeHub } from "../realtime/hub";
 import {
   notificationCreatedPayload,
+  publishNotifications,
   publishOccupancyOutcome,
   publishViolationUpdated,
   publishZoneSnapshot,
@@ -437,10 +440,25 @@ export function adminRouter(deps: {
   router.patch(
     "/admin/zones/:id",
     asyncHandler(async (req, res) => {
-      const updated = await zoneConfig.updateZone(req.params["id"]!, req.body ?? {});
+      const { zone: updated, released } = await zoneConfig.updateZone(req.params["id"]!, req.body ?? {});
       // Capacity/status edits change availability without an occupancy
       // event, so push the committed snapshot to every zone consumer.
       await publishZoneSnapshot(deps.realtimeHub, updated.id);
+      // Closing the zone ended drivers' plans there: refresh each driver.
+      const occurredAt = new Date().toISOString();
+      for (const r of released.cancelled) {
+        deps.realtimeHub.publish(
+          { type: "RESERVATION_CANCELLED", occurredAt, payload: reservationResponse(r) },
+          { audience: "USER", userId: r.userId }
+        );
+      }
+      for (const a of released.revoked) {
+        deps.realtimeHub.publish(
+          { type: "ASSIGNMENT_CANCELLED", occurredAt, payload: assignmentResponse(a) },
+          { audience: "USER", userId: a.userId }
+        );
+      }
+      publishNotifications(deps.realtimeHub, released.notifications, occurredAt);
       res.json(ok(updated));
     })
   );

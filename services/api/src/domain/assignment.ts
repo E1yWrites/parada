@@ -1,11 +1,11 @@
 import { prisma, type Prisma } from "@parada/database";
 import { ConflictError, NotFoundError } from "../http/errors";
-import { assertNoOtherPlan, lockUserPlan } from "./plan";
+import { assertNoOtherPlan, lockUserPlan, lockZonePlans } from "./plan";
 import { requireOwnedActiveVehicle } from "./vehicles";
 import type { ConfigService } from "./config";
 import type { ZoneAssignmentResponse } from "@parada/types";
 
-function toResponse(a: {
+export function assignmentResponse(a: {
   id: string;
   userId: string;
   vehicleId: string;
@@ -72,6 +72,12 @@ export class AssignmentService {
 
     const assignment = await prisma.$transaction(async (tx) => {
       await lockUserPlan(tx, userId);
+      // Under the zone lock, re-check the zone: an admin may have just closed it.
+      await lockZonePlans(tx, zone.id);
+      const currentZone = await tx.parkingZone.findUnique({ where: { id: zone.id }, select: { status: true } });
+      if (!currentZone || currentZone.status !== "ACTIVE") {
+        throw new NotFoundError(`Zone '${input.zoneId}' not found.`);
+      }
 
       // Prevent more than one *unexpired* ACTIVE assignment per vehicle. An
       // assignment past its expiry no longer holds the vehicle: it is flipped to
@@ -108,7 +114,7 @@ export class AssignmentService {
       });
     });
 
-    return toResponse(assignment);
+    return assignmentResponse(assignment);
   }
 
   async list(userId: string): Promise<ZoneAssignmentResponse[]> {
@@ -120,7 +126,7 @@ export class AssignmentService {
         vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
       },
     });
-    return rows.map(toResponse);
+    return rows.map(assignmentResponse);
   }
 
   async get(userId: string, assignmentId: string): Promise<ZoneAssignmentResponse> {
@@ -134,7 +140,7 @@ export class AssignmentService {
     if (!row) {
       throw new NotFoundError("Assignment not found.");
     }
-    return toResponse(row);
+    return assignmentResponse(row);
   }
 
   /**
@@ -183,7 +189,7 @@ export class AssignmentService {
       throw new ConflictError("This assignment is no longer active and cannot be cancelled.");
     }
     const updated = await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: existing.id }, include });
-    return toResponse(updated);
+    return assignmentResponse(updated);
   }
 
   /**
@@ -214,6 +220,6 @@ export class AssignmentService {
     if (row.expiresAt && row.expiresAt.getTime() < Date.now()) {
       return null;
     }
-    return toResponse(row);
+    return assignmentResponse(row);
   }
 }

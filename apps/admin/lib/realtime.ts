@@ -22,9 +22,11 @@ const INVALIDATIONS: Record<RealtimeEventType, string[][]> = {
   ZONE_OCCUPANCY_UPDATED: [["zones"], ["dashboard"], ["sessions"], ["anomalies"], ["history"]],
   // A camera entry can consume a reservation.
   PARKING_SESSION_STARTED: [["sessions"], ["dashboard"], ["reservations"], ["analytics"]],
-  PARKING_SESSION_COMPLETED: [["sessions"], ["dashboard"], ["analytics"]],
+  // An exit completes the reservation the entry consumed.
+  PARKING_SESSION_COMPLETED: [["sessions"], ["dashboard"], ["reservations"], ["analytics"]],
   RESERVATION_CREATED: [["reservations"], ["analytics"]],
   RESERVATION_CANCELLED: [["reservations"], ["analytics"]],
+  RESERVATION_EXPIRED: [["reservations"], ["analytics"]],
   ASSIGNMENT_CREATED: [["dashboard"]],
   ASSIGNMENT_CANCELLED: [["dashboard"]],
   VIOLATION_CREATED: [["violations"], ["dashboard"], ["analytics"]],

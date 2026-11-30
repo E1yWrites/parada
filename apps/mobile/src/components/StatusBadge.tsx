@@ -10,8 +10,8 @@ import type { NotificationType, ViolationStatus } from "@parada/types";
 
 type ZoneAvailability = "AVAILABLE" | "LOW_AVAILABILITY" | "FULL" | "OFFLINE";
 type SessionStatus = "ACTIVE" | "COMPLETED";
-type ReservationStatus = "PENDING" | "CONFIRMED" | "ACTIVE" | "EXPIRED" | "CANCELLED";
-type ZoneAssignmentStatus = "ACTIVE" | "EXPIRED" | "REVOKED" | "CANCELLED";
+type ReservationStatus = "PENDING" | "CONFIRMED" | "ACTIVE" | "EXPIRED" | "CANCELLED" | "COMPLETED";
+type ZoneAssignmentStatus = "ACTIVE" | "EXPIRED" | "REVOKED" | "CANCELLED" | "COMPLETED";
 
 type StatusMeta = {
   label: string;
@@ -55,6 +55,8 @@ export function reservationStatusMeta(status: ReservationStatus, colors: ColorTo
       return { label: "Expired", icon: "hourglass", color: colors.muted };
     case "CANCELLED":
       return { label: "Cancelled", icon: "close-circle", color: colors.muted };
+    case "COMPLETED":
+      return { label: "Completed", icon: "checkmark-done", color: colors.muted };
   }
 }
 
@@ -69,6 +71,8 @@ export function assignmentStatusMeta(status: ZoneAssignmentStatus, colors: Color
       return { label: "Revoked", icon: "close-circle", color: colors.muted };
     case "CANCELLED":
       return { label: "Cancelled", icon: "close-circle", color: colors.muted };
+    case "COMPLETED":
+      return { label: "Completed", icon: "checkmark-done", color: colors.muted };
   }
 }
 
@@ -114,6 +118,8 @@ export function notificationTypeMeta(
       return { icon: "chatbubble-ellipses", color: colors.primaryDeep };
     case "SESSION_COMPLETED":
       return { icon: "checkmark-done", color: colors.success };
+    case "PLAN_RELEASED":
+      return { icon: "close-circle", color: colors.warning };
   }
 }
 

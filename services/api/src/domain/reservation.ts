@@ -1,23 +1,24 @@
-import { prisma, Prisma } from "@parada/database";
+import { prisma, Prisma, type Notification } from "@parada/database";
+import { MAX_RESERVATION_LEAD_MINUTES, RESERVATION_EXPIRING_NOTICE_MINUTES } from "@parada/config";
 import {
   BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
 } from "../http/errors";
-import { assertNoOtherPlan, lockUserPlan } from "./plan";
+import { assertNoOtherPlan, lockUserPlan, lockZonePlans } from "./plan";
 import { requireOwnedActiveVehicle } from "./vehicles";
 import type { ConfigService } from "./config";
 import type { ReservationResponse } from "@parada/types";
 
-function toResponse(res: {
+export function reservationResponse(res: {
   id: string;
   userId: string;
   vehicleId: string;
   zoneId: string;
   startAt: Date;
   endAt: Date;
-  status: "PENDING" | "CONFIRMED" | "ACTIVE" | "EXPIRED" | "CANCELLED";
+  status: ReservationResponse["status"];
   createdAt: Date;
   updatedAt: Date;
   zone: { id: string; name: string; code: string };
@@ -51,6 +52,14 @@ function toResponse(res: {
  * a reservation is created) using the establishment's configured arrival
  * window — there is no background scheduler.
  */
+const MINUTE_MS = 60 * 1000;
+/** Tolerated difference between the app's clock and the server's. */
+const CLOCK_SKEW_MS = 2 * MINUTE_MS;
+const reservationInclude = {
+  zone: { select: { id: true, name: true, code: true } },
+  vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
+} as const;
+
 export class ReservationService {
   private readonly config: ConfigService;
 
@@ -59,14 +68,17 @@ export class ReservationService {
   }
 
   /**
-   * Flip window-expired reservations (PENDING/CONFIRMED/ACTIVE and past their
-   * arrival window) to EXPIRED so they no longer protect capacity.
+   * Flip no-show reservations (PENDING/CONFIRMED and past their arrival
+   * window) to EXPIRED so they no longer protect capacity. ACTIVE is left
+   * alone: the holder is parked, and the exit closes it as COMPLETED
+   * (plan.ts completePlanOnExit). Expiring it here would label an honored
+   * booking a no-show whenever the stay outlasts the window.
    */
   private async expireOverdue(windowMinutes: number, tx: Prisma.TransactionClient): Promise<void> {
     const now = new Date();
     await tx.reservation.updateMany({
       where: {
-        status: { in: ["PENDING", "CONFIRMED", "ACTIVE"] },
+        status: { in: ["PENDING", "CONFIRMED"] },
         startAt: { lte: new Date(now.getTime() - windowMinutes * 60 * 1000) },
       },
       data: { status: "EXPIRED" },
@@ -157,38 +169,89 @@ export class ReservationService {
    * pipeline and user-initiated entry go through here, so a reservation is
    * never consumed twice or left protecting capacity after arrival.
    * Expired/cancelled reservations are ignored. Returns true when one was honored.
+   *
+   * Arriving EARLY still uses the booking: the app offers "in 30 min / in 1
+   * hour" starts, and a holder who drives in before startAt is the same visit.
+   * Requiring startAt <= now left the booking CONFIRMED through the whole stay
+   * and still shown after exit.
    */
   async consumeForEntry(
     tx: Prisma.TransactionClient,
     holder: { userId: string; vehicleId: string; zoneId: string },
     now: Date
-  ): Promise<boolean> {
+  ): Promise<Notification[]> {
     const active = await tx.reservation.findFirst({
       where: {
         userId: holder.userId,
         vehicleId: holder.vehicleId,
         zoneId: holder.zoneId,
         status: { in: ["PENDING", "CONFIRMED", "ACTIVE"] },
-        startAt: { lte: now },
         endAt: { gte: now },
       },
       orderBy: { startAt: "asc" },
     });
-    if (!active) {
-      return false;
-    }
-    if (active.status !== "ACTIVE") {
+    if (active && active.status !== "ACTIVE") {
       await tx.reservation.update({
         where: { id: active.id },
         data: { status: "ACTIVE" },
       });
     }
-    return true;
+    return this.releaseOthers(tx, holder, now, active?.id ?? null);
+  }
+
+  /**
+   * Once the vehicle is parked, every OTHER live booking it holds is released
+   * (CANCELLED) so those spaces go back to other drivers, and the driver is
+   * told (owner decision 2026-11-30). That covers a booking in another zone
+   * (they parked elsewhere) and a second booking in this zone (one visit uses
+   * one booking). `keepId` is the booking this entry consumed. Returns the
+   * notifications for the caller to publish after commit.
+   */
+  private async releaseOthers(
+    tx: Prisma.TransactionClient,
+    holder: { userId: string; vehicleId: string; zoneId: string },
+    now: Date,
+    keepId: string | null
+  ): Promise<Notification[]> {
+    const elsewhere = await tx.reservation.findMany({
+      where: {
+        vehicleId: holder.vehicleId,
+        ...(keepId ? { id: { not: keepId } } : {}),
+        status: { in: ["PENDING", "CONFIRMED"] },
+        endAt: { gte: now },
+      },
+      include: reservationInclude,
+    });
+    if (elsewhere.length === 0) return [];
+    const entered = await tx.parkingZone.findUnique({ where: { id: holder.zoneId }, select: { name: true } });
+    const notifications: Notification[] = [];
+    for (const r of elsewhere) {
+      const flipped = await tx.reservation.updateMany({
+        where: { id: r.id, status: { in: ["PENDING", "CONFIRMED"] } },
+        data: { status: "CANCELLED" },
+      });
+      if (flipped.count !== 1) continue;
+      notifications.push(
+        await tx.notification.create({
+          data: {
+            zoneId: r.zoneId,
+            userId: r.userId,
+            type: "PLAN_RELEASED",
+            message:
+              r.zoneId === holder.zoneId
+                ? `Your other reservation in ${r.zone.name} was released because ${r.vehicle.plateNumber} is already parked there.`
+                : `Your reservation in ${r.zone.name} was released because ${r.vehicle.plateNumber} parked in ${entered?.name ?? "another zone"}.`,
+            targetRole: "USER",
+          },
+        })
+      );
+    }
+    return notifications;
   }
 
   async create(
     userId: string,
-    input: { zoneId: string; vehicleId: string; startAt?: string; endAt?: string }
+    input: { zoneId: string; vehicleId: string; startAt?: string }
   ) {
     const windowMinutes = await this.config.getReservationWindowMinutes();
 
@@ -200,20 +263,19 @@ export class ReservationService {
     }
 
     const now = new Date();
-    // A reservation is for a future arrival. Default: assume the user wants to
-    // arrive "now" (startAt = now), lasting up to the configured window.
+    // A reservation is for a near-future arrival. Default: arrive "now".
+    // The server owns the window: endAt is always startAt + arrival window.
     const startAt = input.startAt ? new Date(input.startAt) : now;
     if (Number.isNaN(startAt.getTime())) {
       throw new BadRequestError("'startAt' must be a valid date.");
     }
-    const endAt = input.endAt ? new Date(input.endAt) : new Date(startAt.getTime() + windowMinutes * 60 * 1000);
-    if (Number.isNaN(endAt.getTime())) {
-      throw new BadRequestError("'endAt' must be a valid date.");
+    if (startAt.getTime() < now.getTime() - CLOCK_SKEW_MS) {
+      throw new BadRequestError("'startAt' cannot be in the past.");
     }
-
-    if (endAt <= startAt) {
-      throw new BadRequestError("'endAt' must be after 'startAt'.");
+    if (startAt.getTime() > now.getTime() + MAX_RESERVATION_LEAD_MINUTES * MINUTE_MS + CLOCK_SKEW_MS) {
+      throw new BadRequestError(`A reservation can start at most ${MAX_RESERVATION_LEAD_MINUTES} minutes from now.`);
     }
+    const endAt = new Date(startAt.getTime() + windowMinutes * MINUTE_MS);
 
     try {
       return await prisma.$transaction(async (tx) => {
@@ -227,7 +289,7 @@ export class ReservationService {
         // The lock is transaction-scoped (auto-released on commit/rollback),
         // zone-granular (Zone B is never blocked by Zone A), and requires no
         // schema or infrastructure change.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${zone.id}, 0))`;
+        await lockZonePlans(tx, zone.id);
 
         // Expire overdue reservations first so stale ones stop protecting capacity.
         await this.expireOverdue(windowMinutes, tx);
@@ -237,7 +299,8 @@ export class ReservationService {
         // capacity check — an occupancy change (e.g. a camera entry) may have
         // committed in between.
         const currentZone = await tx.parkingZone.findUnique({ where: { id: zone.id } });
-        if (!currentZone) {
+        // Status re-checked under the zone lock: an admin may have closed it.
+        if (!currentZone || currentZone.status !== "ACTIVE") {
           throw new NotFoundError(`Zone '${zone.id}' not found.`);
         }
 
@@ -263,7 +326,9 @@ export class ReservationService {
         }
         await assertNoOtherPlan(tx, userId, "RESERVATION");
 
-        const protecting = await this.countActiveProtection(tx, zone.id, windowMinutes, now);
+        // Holds whose arrival windows overlap THIS booking's arrival, not
+        // now: two "in 1 hour" bookings for the last space must collide.
+        const protecting = await this.countActiveProtection(tx, zone.id, windowMinutes, startAt);
         if (currentZone.occupiedCount + protecting >= currentZone.capacity) {
           throw new ConflictError(`Zone '${zone.id}' has no available reservation capacity.`, {
             occupiedCount: currentZone.occupiedCount,
@@ -287,7 +352,7 @@ export class ReservationService {
           },
         });
 
-        return toResponse(reservation);
+        return reservationResponse(reservation);
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError) {
@@ -310,7 +375,7 @@ export class ReservationService {
         vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
       },
     });
-    return rows.map(toResponse);
+    return rows.map(reservationResponse);
   }
 
   async get(userId: string, reservationId: string): Promise<ReservationResponse> {
@@ -324,7 +389,7 @@ export class ReservationService {
     if (!row) {
       throw new NotFoundError("Reservation not found.");
     }
-    return toResponse(row);
+    return reservationResponse(row);
   }
 
   async cancel(userId: string, reservationId: string): Promise<ReservationResponse> {
@@ -334,19 +399,88 @@ export class ReservationService {
     if (!existing) {
       throw new NotFoundError("Reservation not found.");
     }
-    if (existing.status === "CANCELLED" || existing.status === "EXPIRED") {
+    // ACTIVE means the vehicle is parked on this booking; the exit completes it.
+    if (existing.status !== "PENDING" && existing.status !== "CONFIRMED") {
       throw new ForbiddenError("This reservation can no longer be cancelled.");
     }
-
-    const updated = await prisma.reservation.update({
-      where: { id: reservationId },
+    // Guarded: a concurrent entry/expiry that moved it first wins.
+    const flipped = await prisma.reservation.updateMany({
+      where: { id: reservationId, status: { in: ["PENDING", "CONFIRMED"] } },
       data: { status: "CANCELLED" },
+    });
+    if (flipped.count !== 1) {
+      throw new ForbiddenError("This reservation can no longer be cancelled.");
+    }
+    const updated = await prisma.reservation.findUniqueOrThrow({
+      where: { id: reservationId },
       include: {
         zone: { select: { id: true, name: true, code: true } },
         vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
       },
     });
-    return toResponse(updated);
+    return reservationResponse(updated);
+  }
+
+  /**
+   * Background sweep (owner decision 2026-11-30), run every minute by the API
+   * process. Lazy expiry alone never told the app anything, and the
+   * "Reservation expiring" alert was never sent.
+   *   - expiring: one RESERVATION_EXPIRING notification per booking, sent
+   *     RESERVATION_EXPIRING_NOTICE_MINUTES before its arrival window closes;
+   *   - expired: no-shows past the window flip to EXPIRED.
+   * Returns what changed so the caller can publish it after the writes.
+   */
+  async sweep(now: Date = new Date()): Promise<{ expired: ReservationResponse[]; notifications: Notification[] }> {
+    const windowMs = (await this.config.getReservationWindowMinutes()) * MINUTE_MS;
+    const noticeMs = RESERVATION_EXPIRING_NOTICE_MINUTES * MINUTE_MS;
+
+    const notifications: Notification[] = [];
+    const closing = await prisma.reservation.findMany({
+      where: {
+        status: { in: ["PENDING", "CONFIRMED"] },
+        expiringNotifiedAt: null,
+        // window closes at startAt + window: within the notice, not yet past
+        startAt: { lte: new Date(now.getTime() - windowMs + noticeMs), gt: new Date(now.getTime() - windowMs) },
+      },
+      include: reservationInclude,
+    });
+    for (const r of closing) {
+      const minutesLeft = Math.max(1, Math.ceil((r.startAt.getTime() + windowMs - now.getTime()) / MINUTE_MS));
+      const sent = await prisma.$transaction(async (tx) => {
+        // Guarded claim: a second sweeper (or a retry) can never double-send.
+        const claimed = await tx.reservation.updateMany({
+          where: { id: r.id, expiringNotifiedAt: null, status: { in: ["PENDING", "CONFIRMED"] } },
+          data: { expiringNotifiedAt: now },
+        });
+        if (claimed.count !== 1) return null;
+        return tx.notification.create({
+          data: {
+            zoneId: r.zoneId,
+            userId: r.userId,
+            type: "RESERVATION_EXPIRING",
+            message: `Your reserved space in ${r.zone.name} is released in ${minutesLeft} min if ${r.vehicle.plateNumber} has not arrived.`,
+            targetRole: "USER",
+          },
+        });
+      });
+      if (sent) notifications.push(sent);
+    }
+
+    const overdue = await prisma.reservation.findMany({
+      where: { status: { in: ["PENDING", "CONFIRMED"] }, startAt: { lte: new Date(now.getTime() - windowMs) } },
+      select: { id: true },
+    });
+    const ids = overdue.map((r) => r.id);
+    if (ids.length > 0) {
+      await prisma.reservation.updateMany({
+        where: { id: { in: ids }, status: { in: ["PENDING", "CONFIRMED"] } },
+        data: { status: "EXPIRED" },
+      });
+    }
+    const expired = ids.length
+      ? await prisma.reservation.findMany({ where: { id: { in: ids }, status: "EXPIRED" }, include: reservationInclude })
+      : [];
+    return { expired: expired.map(reservationResponse), notifications };
   }
 
   async adminList(): Promise<(ReservationResponse & { user: { id: string; name: string; email: string } })[]> {
@@ -360,13 +494,13 @@ export class ReservationService {
         vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
       },
     });
-    return rows.map((row) => ({ ...toResponse(row), user: row.user }));
+    return rows.map((row) => ({ ...reservationResponse(row), user: row.user }));
   }
 
   async adminCancel(reservationId: string): Promise<ReservationResponse & { user: { id: string; name: string; email: string } }> {
     const existing = await prisma.reservation.findUnique({ where: { id: reservationId } });
     if (!existing) throw new NotFoundError("Reservation not found.");
-    if (existing.status === "CANCELLED" || existing.status === "EXPIRED" || existing.status === "ACTIVE") {
+    if (existing.status !== "PENDING" && existing.status !== "CONFIRMED") {
       throw new ForbiddenError("This reservation can no longer be cancelled.");
     }
     const updated = await prisma.reservation.update({
@@ -378,6 +512,6 @@ export class ReservationService {
         vehicle: { select: { id: true, plateNumber: true, vehicleType: true } },
       },
     });
-    return { ...toResponse(updated), user: updated.user };
+    return { ...reservationResponse(updated), user: updated.user };
   }
 }

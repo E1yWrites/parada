@@ -1354,7 +1354,6 @@ describe("Phase 3 — Reservations", () => {
         zoneId: zone.id,
         vehicleId: vehicle.id,
         startAt: start.toISOString(),
-        endAt: new Date(start.getTime() + 15 * 60_000).toISOString(),
       })
       .expect(201);
 
@@ -1366,7 +1365,6 @@ describe("Phase 3 — Reservations", () => {
         zoneId: zone.id,
         vehicleId: vehicle.id,
         startAt: laterStart.toISOString(),
-        endAt: new Date(laterStart.getTime() + 15 * 60_000).toISOString(),
       })
       .expect(201);
   });

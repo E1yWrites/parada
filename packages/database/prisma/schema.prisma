@@ -105,6 +105,9 @@ enum NotificationType {
   VIOLATION_APPEAL_SUBMITTED
   VIOLATION_APPEAL_RESULT
   SESSION_COMPLETED
+  // A driver's reservation or assignment was ended for them: they parked in
+  // another zone, or an admin closed the zone.
+  PLAN_RELEASED
 }
 
 enum ViolationType {
@@ -134,6 +137,8 @@ enum ReservationStatus {
   ACTIVE
   EXPIRED
   CANCELLED
+  // The holder entered (ACTIVE) and has now exited: the booking was used.
+  COMPLETED
 }
 
 enum FeeStatus {
@@ -149,6 +154,8 @@ enum ZoneAssignmentStatus {
   // Driver-initiated release before entry (Pre-audit remediation). The row is
   // kept as history; only ACTIVE assignments drive wrong-zone detection.
   CANCELLED
+  // The assigned vehicle's parking session ended: the plan was carried out.
+  COMPLETED
 }
 
 // One-time secrets issued to a user for account verification / recovery. The
@@ -550,6 +557,8 @@ model Reservation {
   startAt   DateTime
   endAt     DateTime
   status    ReservationStatus @default(PENDING)
+  // When the "Reservation expiring" alert went out (sent at most once).
+  expiringNotifiedAt DateTime?
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
 

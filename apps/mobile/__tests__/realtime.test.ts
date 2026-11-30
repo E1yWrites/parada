@@ -155,6 +155,34 @@ describe("useRealtime (mobile)", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["reservations"] });
   });
 
+  it("refetches reservations and assignments when a session ends (exit completes the plan)", async () => {
+    const qc = new QueryClient();
+    const spy = jest.spyOn(qc, "invalidateQueries");
+    await renderHook(() => useRealtime(), { wrapper: wrapper(qc) });
+    await waitFor(() => expect(MockES.instances.length).toBe(1));
+
+    MockES.instances[0]!.emit("PARKING_SESSION_COMPLETED", sessionCompleted(1));
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["reservations"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["assignments"] });
+  });
+
+  it("refetches reservations when the sweep expires one (no list load needed)", async () => {
+    const qc = new QueryClient();
+    const spy = jest.spyOn(qc, "invalidateQueries");
+    await renderHook(() => useRealtime(), { wrapper: wrapper(qc) });
+    await waitFor(() => expect(MockES.instances.length).toBe(1));
+
+    MockES.instances[0]!.emit("RESERVATION_EXPIRED", {
+      type: "RESERVATION_EXPIRED",
+      occurredAt: new Date().toISOString(),
+      seq: 1,
+      payload: { id: "r1", status: "EXPIRED" },
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["reservations"] });
+  });
+
   describe("stale and out-of-order frames", () => {
     it("ignores a replayed event whose seq it has already acted on", async () => {
       const qc = new QueryClient();

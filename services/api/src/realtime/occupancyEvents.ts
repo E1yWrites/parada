@@ -100,6 +100,12 @@ export async function publishOccupancyOutcome(
   }
 
   const notifications: Notification[] = "notifications" in result ? result.notifications : [];
+  publishNotifications(hub, notifications, occurredAt);
+  await publishReleasedZones(hub, notifications, zones, occurredAt);
+}
+
+/** NOTIFICATION_CREATED for each row, to its user (or to admins). */
+export function publishNotifications(hub: RealtimeHub, notifications: Notification[], occurredAt: string): void {
   for (const notification of notifications) {
     hub.publish(
       {
@@ -112,6 +118,28 @@ export async function publishOccupancyOutcome(
         : { audience: "ADMIN" }
     );
   }
+}
+
+/** A released booking frees a held space: push each affected zone's snapshot. */
+async function publishReleasedZones(
+  hub: RealtimeHub,
+  notifications: Notification[],
+  zones: ZoneService,
+  occurredAt: string
+): Promise<void> {
+  const zoneIds = new Set(notifications.filter((n) => n.type === "PLAN_RELEASED").map((n) => n.zoneId));
+  for (const id of zoneIds) await publishZoneSnapshot(hub, id, zones, occurredAt);
+}
+
+/** Notices + zone refresh for plans ended for the driver (see PLAN_RELEASED). */
+export async function publishReleasedPlans(
+  hub: RealtimeHub,
+  notifications: Notification[],
+  occurredAt: string = new Date().toISOString(),
+  zones: ZoneService = new ZoneService()
+): Promise<void> {
+  publishNotifications(hub, notifications, occurredAt);
+  await publishReleasedZones(hub, notifications, zones, occurredAt);
 }
 
 /** Wire shape of a notification, shared by every NOTIFICATION_CREATED publisher. */
