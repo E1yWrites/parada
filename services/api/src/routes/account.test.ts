@@ -735,12 +735,16 @@ describe("Accepted recommendation cancellation", () => {
     expect(refused.body.error.message).toContain("already entered");
     expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: assignment.id } })).status).toBe("ACTIVE");
     await bearer(a.token)(request(app).post(`/sessions/${session.id}/exit`)).send({}).expect(200);
+    // The exit carried the assignment out: COMPLETED, and no longer cancellable.
+    expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: assignment.id } })).status).toBe("COMPLETED");
+    await bearer(a.token)(request(app).patch(`/assignments/${assignment.id}/cancel`)).expect(409);
 
     // Once the arrival window has lapsed the assignment is EXPIRED, not CANCELLED.
-    await prisma.zoneAssignment.update({ where: { id: assignment.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
-    const late = await bearer(a.token)(request(app).patch(`/assignments/${assignment.id}/cancel`)).expect(409);
+    const unused = (await bearer(a.token)(request(app).post("/assignments")).send({ vehicleId: v.id, zoneId: z.id }).expect(201)).body.data;
+    await prisma.zoneAssignment.update({ where: { id: unused.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const late = await bearer(a.token)(request(app).patch(`/assignments/${unused.id}/cancel`)).expect(409);
     expect(late.body.error.message).toContain("expired");
-    expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: assignment.id } })).status).toBe("EXPIRED");
+    expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: unused.id } })).status).toBe("EXPIRED");
   });
 });
 

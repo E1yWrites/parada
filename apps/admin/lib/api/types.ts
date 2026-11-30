@@ -207,7 +207,7 @@ export interface AdminReservation {
   zoneId: string;
   startAt: string;
   endAt: string;
-  status: "PENDING" | "CONFIRMED" | "ACTIVE" | "EXPIRED" | "CANCELLED";
+  status: "PENDING" | "CONFIRMED" | "ACTIVE" | "EXPIRED" | "CANCELLED" | "COMPLETED";
   createdAt: string;
   updatedAt: string;
   user: { id: string; name: string; email: string };

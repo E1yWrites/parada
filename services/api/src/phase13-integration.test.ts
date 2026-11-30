@@ -368,6 +368,82 @@ describe("Phase 13 — full system integration", () => {
       .expect(201);
   });
 
+  it("an early arrival uses the booking, and the camera exit completes it so it stops showing as live", async () => {
+    const app = createApp({ auth, cameraApiKey: CAMERA_API_KEY });
+    const zone = await prisma.parkingZone.create({ data: { name: "Early Zone", code: "P13E", capacity: 2 } });
+    await prisma.camera.create({ data: { zoneId: zone.id, name: "E Entry", identifier: "p13e-entry", gateType: "ENTRY", status: "ONLINE" } });
+    await prisma.camera.create({ data: { zoneId: zone.id, name: "E Exit", identifier: "p13e-exit", gateType: "EXIT", status: "ONLINE" } });
+    const user = await prisma.user.create({ data: { name: "Early", email: "early@test.local", passwordHash: "x", role: "USER" } });
+    const car = await prisma.vehicle.create({ data: { userId: user.id, plateNumber: "EARL-1", normalizedPlate: "EARL1", vehicleType: "CAR" } });
+    const asUser = (req: request.Test) => req.set("Authorization", `Bearer ${auth.tokens.sign({ id: user.id, role: "USER" }).token}`);
+    const gate = (cameraIdentifier: string, eventType: "ENTRY" | "EXIT", sourceEventId: string) =>
+      request(app)
+        .post(`/zones/${zone.id}/events`)
+        .set("X-API-Key", CAMERA_API_KEY)
+        .send({ cameraIdentifier, sourceEventId, eventType, detectedPlate: "EARL-1", ocrConfidence: 0.9 })
+        .expect(201);
+
+    // The app's "In 1 hour" preset; the driver then drives in right away.
+    const startAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const reservation = await asUser(request(app).post("/reservations")).send({ zoneId: zone.id, vehicleId: car.id, startAt }).expect(201);
+    await gate("p13e-entry", "ENTRY", "early-entry");
+    expect((await prisma.reservation.findUniqueOrThrow({ where: { id: reservation.body.data.id } })).status).toBe("ACTIVE");
+
+    await gate("p13e-exit", "EXIT", "early-exit");
+    const list = await asUser(request(app).get("/reservations")).expect(200);
+    expect(list.body.data[0]).toMatchObject({ id: reservation.body.data.id, status: "COMPLETED" });
+    // Nothing is held for a visit that is over: the same vehicle can book again.
+    await asUser(request(app).post("/reservations")).send({ zoneId: zone.id, vehicleId: car.id }).expect(201);
+  });
+
+  it("a driver's own exit completes the reservation even when the stay outlasted the arrival window", async () => {
+    const app = createApp({ auth });
+    const zone = await prisma.parkingZone.create({ data: { name: "Long Zone", code: "P13L", capacity: 2 } });
+    const user = await prisma.user.create({ data: { name: "Long", email: "long@test.local", passwordHash: "x", role: "USER" } });
+    const car = await prisma.vehicle.create({ data: { userId: user.id, plateNumber: "LONG-1", normalizedPlate: "LONG1", vehicleType: "CAR" } });
+    const asUser = (req: request.Test) => req.set("Authorization", `Bearer ${auth.tokens.sign({ id: user.id, role: "USER" }).token}`);
+
+    const reservation = await asUser(request(app).post("/reservations")).send({ zoneId: zone.id, vehicleId: car.id }).expect(201);
+    const entry = await asUser(request(app).post("/sessions/entry")).send({ zoneId: zone.id, vehicleId: car.id }).expect(201);
+    // Two hours later: well past the 15-minute arrival window while still parked.
+    await prisma.reservation.update({
+      where: { id: reservation.body.data.id },
+      data: { startAt: new Date(Date.now() - 120 * 60_000), endAt: new Date(Date.now() - 105 * 60_000) },
+    });
+    const during = await asUser(request(app).get("/reservations")).expect(200);
+    expect(during.body.data[0]).toMatchObject({ id: reservation.body.data.id, status: "ACTIVE" });
+
+    await asUser(request(app).post(`/sessions/${entry.body.data.session.id}/exit`)).send({}).expect(200);
+    const after = await asUser(request(app).get("/reservations")).expect(200);
+    expect(after.body.data[0]).toMatchObject({ id: reservation.body.data.id, status: "COMPLETED" });
+    await asUser(request(app).patch(`/reservations/${reservation.body.data.id}/cancel`)).expect(403);
+  });
+
+  it("the exit completes the zone assignment, so the driver can reserve right after leaving", async () => {
+    const app = createApp({ auth, cameraApiKey: CAMERA_API_KEY });
+    const zone = await prisma.parkingZone.create({ data: { name: "Assign Zone", code: "P13A", capacity: 2 } });
+    await prisma.camera.create({ data: { zoneId: zone.id, name: "A Entry", identifier: "p13a-entry", gateType: "ENTRY", status: "ONLINE" } });
+    await prisma.camera.create({ data: { zoneId: zone.id, name: "A Exit", identifier: "p13a-exit", gateType: "EXIT", status: "ONLINE" } });
+    const user = await prisma.user.create({ data: { name: "Assigned", email: "assigned@test.local", passwordHash: "x", role: "USER" } });
+    const car = await prisma.vehicle.create({ data: { userId: user.id, plateNumber: "ASGN-1", normalizedPlate: "ASGN1", vehicleType: "CAR" } });
+    const asUser = (req: request.Test) => req.set("Authorization", `Bearer ${auth.tokens.sign({ id: user.id, role: "USER" }).token}`);
+    const gate = (cameraIdentifier: string, eventType: "ENTRY" | "EXIT", sourceEventId: string) =>
+      request(app)
+        .post(`/zones/${zone.id}/events`)
+        .set("X-API-Key", CAMERA_API_KEY)
+        .send({ cameraIdentifier, sourceEventId, eventType, detectedPlate: "ASGN-1", ocrConfidence: 0.9 })
+        .expect(201);
+
+    const assignment = await asUser(request(app).post("/assignments")).send({ zoneId: zone.id, vehicleId: car.id }).expect(201);
+    await gate("p13a-entry", "ENTRY", "assign-entry");
+    expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: assignment.body.data.id } })).status).toBe("ACTIVE");
+
+    await gate("p13a-exit", "EXIT", "assign-exit");
+    expect((await prisma.zoneAssignment.findUniqueOrThrow({ where: { id: assignment.body.data.id } })).status).toBe("COMPLETED");
+    // One plan per driver no longer sees a finished assignment as current.
+    await asUser(request(app).post("/reservations")).send({ zoneId: zone.id, vehicleId: car.id }).expect(201);
+  });
+
   it("expires a reservation outside its arrival window and releases the capacity it held", async () => {
     const app = createApp({ auth });
     const zone = await prisma.parkingZone.create({ data: { name: "Expiry Zone", code: "P13X", capacity: 1 } });

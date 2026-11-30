@@ -16,7 +16,8 @@ export type NotificationType =
   | "VIOLATION_ISSUED"
   | "VIOLATION_APPEAL_SUBMITTED"
   | "VIOLATION_APPEAL_RESULT"
-  | "SESSION_COMPLETED";
+  | "SESSION_COMPLETED"
+  | "PLAN_RELEASED";
 export type VehicleType = "CAR" | "MOTORCYCLE" | "VAN" | "TRUCK" | "OTHER";
 export type VehicleStatus = "ACTIVE" | "INACTIVE";
 export type GuestPolicy = "PRIMARY_ZONE" | "ALLOW_OVERFLOW" | "DENY_WHEN_FULL";
@@ -37,9 +38,10 @@ export type ReservationStatus =
   | "CONFIRMED"
   | "ACTIVE"
   | "EXPIRED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "COMPLETED";
 export type FeeStatus = "PENDING" | "PAID" | "WAIVED";
-export type ZoneAssignmentStatus = "ACTIVE" | "EXPIRED" | "REVOKED" | "CANCELLED";
+export type ZoneAssignmentStatus = "ACTIVE" | "EXPIRED" | "REVOKED" | "CANCELLED" | "COMPLETED";
 
 /**
  * The account as every API response exposes it (never includes the password

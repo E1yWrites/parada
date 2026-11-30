@@ -79,6 +79,8 @@ function notificationTitle(type: NotificationResponse["type"]): string {
       return "Appeal decision";
     case "SESSION_COMPLETED":
       return "Parking complete";
+    case "PLAN_RELEASED":
+      return "Plan released";
   }
 }
 

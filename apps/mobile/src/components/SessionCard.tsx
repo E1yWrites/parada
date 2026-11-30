@@ -14,6 +14,8 @@ import type { SessionDto } from "@/lib/api/client";
 type SessionCardProps = {
   session: SessionDto;
   now?: Date;
+  /** Opens this session's receipt (History). */
+  onPress?: () => void;
   testID?: string;
 };
 
@@ -23,13 +25,13 @@ type SessionCardProps = {
  * A completed session needs no badge — the list is history; only a live one
  * is marked.
  */
-export function SessionCard({ session, now, testID }: SessionCardProps) {
+export function SessionCard({ session, now, onPress, testID }: SessionCardProps) {
   const colors = useColors();
   const styles = useMemo(() => buildStyles(colors), [colors]);
   const active = session.status === "ACTIVE";
   const id = (part: string) => (testID ? `${testID}-${part}` : undefined);
   return (
-    <Card style={styles.card} testID={testID}>
+    <Card style={styles.card} onPress={onPress} testID={testID}>
       <View style={styles.row}>
         <View style={styles.zone}>
           <Text variant="title" numberOfLines={2} style={styles.shrink}>

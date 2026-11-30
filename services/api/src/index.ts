@@ -4,7 +4,8 @@ import { prisma } from "@parada/database";
 
 async function main() {
   const env = loadEnv();
-  const app = createApp();
+  // Reservation expiry + "expiring" alerts, published live once a minute.
+  const app = createApp({ reservationSweepMs: 60_000 });
 
   // Express 5 hands a listen failure (e.g. EADDRINUSE) to this callback
   // instead of throwing, so it must be checked here.

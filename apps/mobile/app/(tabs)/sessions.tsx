@@ -14,6 +14,7 @@ import { api, ApiError, type SessionDto } from "@/lib/api/client";
 import { queryKeys } from "@/lib/query";
 import { spacing } from "@/src/theme";
 import { useColors } from "@/src/providers/ThemeProvider";
+import { usePopups } from "@/src/providers/PopupProvider";
 
 /**
  * History: completed parking sessions and past reservations, read-only. What
@@ -22,6 +23,7 @@ import { useColors } from "@/src/providers/ThemeProvider";
  */
 export default function SessionsScreen() {
   const colors = useColors();
+  const { showReceipt } = usePopups();
   const sessions = useQuery({
     queryKey: queryKeys.sessions,
     queryFn: api.sessions,
@@ -42,7 +44,11 @@ export default function SessionsScreen() {
       <FlatList
         data={history}
         keyExtractor={(session) => session.id}
-        renderItem={({ item }) => <SessionCard session={item} testID={`session-${item.id}`} />}
+        // A completed session's receipt is the same "Session ended" sheet the
+        // exit pops live; it would otherwise be lost if the app was closed then.
+        renderItem={({ item }) => (
+          <SessionCard session={item} onPress={() => showReceipt(item)} testID={`session-${item.id}`} />
+        )}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         refreshControl={

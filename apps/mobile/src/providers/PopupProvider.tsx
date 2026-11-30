@@ -36,6 +36,7 @@ const BANNER_TITLE: Partial<Record<NotificationType, string>> = {
   VIOLATION_ISSUED: "Violation issued",
   VIOLATION_APPEAL_RESULT: "Appeal decided",
   RESERVATION_EXPIRING: "Reservation expiring",
+  PLAN_RELEASED: "Plan released",
   ZONE_FULL: "Zone full",
   ZONE_LOW_AVAILABILITY: "Zone filling up",
 };
@@ -51,9 +52,11 @@ type Sheet = {
 type PopupContextValue = {
   /** Confirms the user's own action ("Reservation cancelled", "Vehicle added"). */
   showToast: (toast: Toast) => void;
+  /** Reopens the "Session ended" receipt for a completed session (History). */
+  showReceipt: (session: ParkingSessionResponse) => void;
 };
 
-const PopupContext = createContext<PopupContextValue>({ showToast: () => undefined });
+const PopupContext = createContext<PopupContextValue>({ showToast: () => undefined, showReceipt: () => undefined });
 
 export function usePopups(): PopupContextValue {
   return useContext(PopupContext);
@@ -124,7 +127,8 @@ export function PopupProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   const showToast = useCallback((next: Toast) => setToast(next), []);
-  const value = useMemo(() => ({ showToast }), [showToast]);
+  const showReceipt = useCallback((session: ParkingSessionResponse) => setSheet({ kind: "ended", session }), []);
+  const value = useMemo(() => ({ showToast, showReceipt }), [showToast, showReceipt]);
 
   const bannerIn = useEntrance(banner != null, reducedMotion);
   const toastIn = useEntrance(toast != null, reducedMotion);

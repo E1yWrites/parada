@@ -9,7 +9,7 @@ import type { ReservationResponse } from "@parada/types";
 import { spacing } from "@/src/theme";
 
 /** Reservations that are over: they no longer keep a space. */
-const PAST: ReadonlySet<ReservationResponse["status"]> = new Set(["EXPIRED", "CANCELLED"]);
+const PAST: ReadonlySet<ReservationResponse["status"]> = new Set(["EXPIRED", "CANCELLED", "COMPLETED"]);
 
 /**
  * Past reservations for the History tab — read-only. A live reservation

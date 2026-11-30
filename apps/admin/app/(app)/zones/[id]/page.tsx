@@ -202,11 +202,17 @@ function EditZoneForm({ zone, fallbackCenter }: { zone: AdminZoneDetail; fallbac
             id="edit-zone-status"
             className="input"
             value={form.status}
+            aria-describedby={form.status === "INACTIVE" && zone.status === "ACTIVE" ? "edit-zone-status-note" : undefined}
             onChange={(e) => setForm({ ...form, status: e.target.value as "ACTIVE" | "INACTIVE" })}
           >
             <option value="ACTIVE">Active</option>
             <option value="INACTIVE">Inactive</option>
           </select>
+          {form.status === "INACTIVE" && zone.status === "ACTIVE" ? (
+            <p id="edit-zone-status-note" className="mt-1 text-sm text-muted">
+              Saving cancels this zone&apos;s upcoming reservations and assigned zones, and tells each driver.
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4 sm:col-span-2">
           <Button type="submit" variant="primary" disabled={save.isPending}>

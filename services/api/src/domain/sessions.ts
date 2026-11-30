@@ -8,6 +8,7 @@ import { requireOwnedActiveVehicle } from "./vehicles";
 import type { AssignmentService } from "./assignment";
 import type { ReservationService } from "./reservation";
 import { calculateParkingFee, persistSessionFee } from "./fees";
+import { completePlanOnExit } from "./plan";
 import type {
   ParkingSessionResponse,
   SessionEntryInput,
@@ -76,7 +77,10 @@ export class ParkingSessionService {
     this.reservations = reservations;
   }
 
-  async entry(userId: string, input: SessionEntryInput): Promise<ParkingSessionResponse> {
+  async entry(
+    userId: string,
+    input: SessionEntryInput
+  ): Promise<{ session: ParkingSessionResponse; notifications: Notification[] }> {
     const vehicle = await requireOwnedActiveVehicle(userId, input.vehicleId);
 
     const zone = await prisma.parkingZone.findUnique({ where: { id: input.zoneId } });
@@ -102,7 +106,7 @@ export class ParkingSessionService {
     const enteredAt = new Date();
 
     try {
-      const session = await prisma.$transaction(async (tx) => {
+      const { created: session, released } = await prisma.$transaction(async (tx) => {
         // Duplicate active session check + atomic capacity guard.
         const activeForVehicle = await tx.parkingSession.findFirst({
           where: { vehicleId: vehicle.id, status: "ACTIVE" },
@@ -143,13 +147,13 @@ export class ParkingSessionService {
         // A successful entry consumes the driver's own in-window reservation
         // for this zone (same rule as the camera pipeline), so it stops
         // protecting a space the vehicle now physically occupies.
-        if (this.reservations) {
-          await this.reservations.consumeForEntry(
-            tx,
-            { userId, vehicleId: vehicle.id, zoneId: zone.id },
-            enteredAt
-          );
-        }
+        const released = this.reservations
+          ? await this.reservations.consumeForEntry(
+              tx,
+              { userId, vehicleId: vehicle.id, zoneId: zone.id },
+              enteredAt
+            )
+          : [];
 
         // Read back the real post-increment state rather than reusing the
         // pre-transaction snapshot, which is stale under concurrent entries.
@@ -195,10 +199,12 @@ export class ParkingSessionService {
           include: sessionInclude,
         });
 
-        return created;
+        return { created, released };
       });
 
-      return sessionResponse((session as unknown) as SessionRecord);
+      // `released`: PLAN_RELEASED notices for bookings in other zones; the
+      // route publishes them after commit.
+      return { session: sessionResponse((session as unknown) as SessionRecord), notifications: released };
     } catch (err) {
       if (err instanceof ConflictError) {
         throw err;
@@ -293,6 +299,10 @@ export class ParkingSessionService {
           },
           include: sessionInclude,
         });
+
+        if (session.vehicleId) {
+          await completePlanOnExit(tx, session.vehicleId);
+        }
 
         const { row: feeRow, notification } = await persistSessionFee(tx, {
           sessionId: session.id,

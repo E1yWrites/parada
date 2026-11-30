@@ -25,6 +25,7 @@ import { HttpError, InternalError } from "./http/errors";
 import { errorBody } from "./http/response";
 import { simulatorRouter } from "./routes/simulator";
 import { RealtimeHub } from "./realtime/hub";
+import { startReservationSweeper } from "./realtime/reservationSweep";
 import { realtimeRouter } from "./routes/realtime";
 import { AccountService } from "./domain/account";
 import { usersRouter } from "./routes/users";
@@ -50,6 +51,8 @@ export interface AppOptions {
   mailer?: Mailer;
   /** Express `trust proxy` setting (defaults to env `TRUST_PROXY`; null leaves it off). */
   trustProxy?: TrustProxySetting | null;
+  /** Run the reservation expiry/alert sweep this often (ms). Off when unset (tests). */
+  reservationSweepMs?: number;
 }
 
 export function createApp(options: AppOptions = {}): Express {
@@ -75,6 +78,9 @@ export function createApp(options: AppOptions = {}): Express {
 
   const reservationService = new ReservationService(config);
   const violationService = new ViolationService(config);
+  if (options.reservationSweepMs) {
+    startReservationSweeper(reservationService, realtimeHub, options.reservationSweepMs);
+  }
 
   const occupancy = options.occupancy ?? new OccupancyService({
     ocrPlateConfidenceThreshold:

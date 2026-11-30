@@ -41,13 +41,12 @@ export type SessionDto = ParkingSessionResponse;
 /** Input for POST /assignments (backend requires an owned vehicle). */
 export type CreateAssignmentInput = { zoneId: string; vehicleId: string };
 
-/** Input for POST /reservations. `startAt`/`endAt` are optional ISO strings;
- *  the backend defaults to an immediate arrival window. */
+/** Input for POST /reservations. `startAt` is an optional ISO string (now to
+ *  60 min ahead); the backend always sets `endAt` from the arrival window. */
 export type CreateReservationInput = {
   zoneId: string;
   vehicleId: string;
   startAt?: string;
-  endAt?: string;
 };
 
 /** GET /notifications payload: `{ notifications, unreadCount }`. */

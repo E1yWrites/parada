@@ -6,7 +6,7 @@ import { prisma } from "@parada/database";
 import { currentUserId } from "../middleware/auth";
 import { sessionInclude, sessionResponse, type ParkingSessionService } from "../domain/sessions";
 import type { RealtimeHub } from "../realtime/hub";
-import { notificationCreatedPayload, publishZoneSnapshot } from "../realtime/occupancyEvents";
+import { notificationCreatedPayload, publishReleasedPlans, publishZoneSnapshot } from "../realtime/occupancyEvents";
 
 export function sessionsRouter(sessionService: ParkingSessionService, realtimeHub: RealtimeHub): Router {
   const router = Router();
@@ -71,7 +71,7 @@ export function sessionsRouter(sessionService: ParkingSessionService, realtimeHu
         throw new BadRequestError("'zoneId' (string) is required.");
       }
 
-      const session = await sessionService.entry(userId, { vehicleId, zoneId });
+      const { session, notifications } = await sessionService.entry(userId, { vehicleId, zoneId });
       const occurredAt = new Date().toISOString();
       realtimeHub.publish(
         { type: "PARKING_SESSION_STARTED", occurredAt, payload: session },
@@ -79,6 +79,8 @@ export function sessionsRouter(sessionService: ParkingSessionService, realtimeHu
       );
       // Entering takes a space, so the zone snapshot every client renders moved.
       await publishZoneSnapshot(realtimeHub, session.zoneId, undefined, occurredAt);
+      // Bookings released in other zones: tell the driver, refresh those zones.
+      await publishReleasedPlans(realtimeHub, notifications, occurredAt);
       res.status(201).json(ok({ session }));
     })
   );

@@ -16,6 +16,7 @@ import type {
 } from "@parada/database";
 import type { ConfigService } from "./config";
 import { persistSessionFee } from "./fees";
+import { completePlanOnExit } from "./plan";
 import type { AssignmentService } from "./assignment";
 import type { ReservationService } from "./reservation";
 import type { ViolationService } from "./violations";
@@ -466,10 +467,12 @@ export class OccupancyService {
     // Only a successful registered ENTRY consumes an in-window reservation.
     // Failed/full entries must leave the reservation available.
     if (eventType === "ENTRY" && vehicleOwner && this.reservations) {
-      await this.reservations.consumeForEntry(
-        tx,
-        { userId: vehicleOwner.userId, vehicleId, zoneId: zone.id },
-        detectedAt
+      notifications.push(
+        ...(await this.reservations.consumeForEntry(
+          tx,
+          { userId: vehicleOwner.userId, vehicleId, zoneId: zone.id },
+          detectedAt
+        ))
       );
     }
 
@@ -592,6 +595,7 @@ export class OccupancyService {
             status: "COMPLETED",
           },
         });
+        await completePlanOnExit(tx, vehicleId);
       } else {
         await tx.occupancyAnomaly.create({
           data: {

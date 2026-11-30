@@ -1,3 +1,4 @@
+import { __router } from "expo-router";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/src/test/utils";
 import NotificationsScreen from "@/app/notifications";
 import { api, ApiError } from "@/lib/api/client";
@@ -113,6 +114,20 @@ describe("notifications screen", () => {
         disabled: true,
       }),
     );
+  });
+
+  it("opens History (where session receipts are) from a Parking complete notification", async () => {
+    __router.push.mockClear();
+    (api.notifications as jest.Mock).mockResolvedValue({
+      notifications: [base({ id: "n1", type: "SESSION_COMPLETED", message: "Your parking session ended. Parking fee: PHP 20.00." })],
+      unreadCount: 1,
+    });
+    await renderWithProviders(<NotificationsScreen />);
+
+    fireEvent.press(await screen.findByTestId("notification-n1"));
+
+    expect(__router.push).toHaveBeenCalledWith("/sessions");
+    await waitFor(() => expect(api.markNotificationRead).toHaveBeenCalledWith("n1"));
   });
 
   it("does not re-mark an already-read notification", async () => {

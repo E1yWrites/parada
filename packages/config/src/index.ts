@@ -20,6 +20,13 @@ export const DEFAULT_PARKING_FEE = {
 
 export const DEFAULT_RESERVATION_WINDOW_MINUTES = 15;
 
+/** Latest a reservation may start, counted from now (owner decision 2026-11-30:
+ *  matches the app's Now / 30 min / 1 hour choices). */
+export const MAX_RESERVATION_LEAD_MINUTES = 60;
+
+/** "Reservation expiring" goes out this long before the arrival window closes. */
+export const RESERVATION_EXPIRING_NOTICE_MINUTES = 5;
+
 export const DEFAULT_GUEST_POLICY = {
   policy: "PRIMARY_ZONE" as const,
   primaryZoneId: null,
